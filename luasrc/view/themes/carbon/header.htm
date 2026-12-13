@@ -1,0 +1,203 @@
+<%#
+ Carbon — an Apple-style LuCI theme for everyday users
+ Licensed to the public under the Apache License 2.0.
+
+ Structure follows luci-theme-bootstrap so every LuCI widget keeps working:
+ #topmenu, #indicators, #maincontent and #tabmenu are the hooks ui.js expects.
+-%>
+
+<%
+	local sys  = require "luci.sys"
+	local util = require "luci.util"
+	local http = require "luci.http"
+	local disp = require "luci.dispatcher"
+	local fs   = require "nixio.fs"
+	local uci  = require "luci.model.uci".cursor()
+
+	local boardinfo = util.ubus("system", "board") or {}
+	local hostname  = util.striptags(boardinfo.hostname or "OpenWrt")
+	local model     = util.striptags(boardinfo.model or "")
+	local page      = disp.context.dispatched or disp.context.node
+	local lang      = disp.context.lang or "en"
+
+	--[[ `duser` is only defined when LuCI renders the login (sysauth) page.
+	     We keep LuCI's own login form (so auth plugins keep working) and
+	     only switch to a centered card layout. ]]
+	local is_login      = (duser ~= nil)
+	local default_home  = (not is_login) and (uci:get("carbon", "home", "enabled") == "1")
+	local content_width = ((not is_login) and (uci:get("carbon", "layout", "content_width") == "full")) and "full" or ""
+
+	local dashboard_attr = ""
+	if not is_login then
+		local dash_uci = uci:get_all("carbon", "dashboard")
+		if type(dash_uci) == "table" then
+			local dash_parts = {}
+			for _, k in ipairs({ "hero", "topology", "sections", "monitor", "tiles", "details" }) do
+				local v = dash_uci[k]
+				if type(v) == "string" and #v > 0 and #v <= 256 and v:match("^[A-Za-z0-9._:@ %-]+$") then
+					dash_parts[#dash_parts + 1] = k .. "=" .. v
+				end
+			end
+			dashboard_attr = table.concat(dash_parts, ";")
+		end
+	end
+
+	local simple_menu_attr = ""
+	if not is_login then
+		local menu_uci = uci:get_all("carbon", "simple_menu")
+		if type(menu_uci) == "table" then
+			local menu_parts = {}
+			for _, k in ipairs({ "common", "system" }) do
+				local v = menu_uci[k]
+				if type(v) == "string" and #v > 0 and #v <= 1024 and v:match("^[A-Za-z0-9._/ %-]+$") then
+					menu_parts[#menu_parts + 1] = k .. "=" .. v
+				end
+			end
+			simple_menu_attr = table.concat(menu_parts, ";")
+		end
+	end
+
+	--[[ One version source: the packaged version file busts browser caches. ]]
+	local carbon_version = util.trim(fs.readfile("/usr/share/carbon/version") or "")
+	if not carbon_version:match("^[0-9A-Za-z._-]+$") or #carbon_version > 40 then
+		carbon_version = "dev"
+	end
+
+	--[[ Custom logo (System → Carbon Theme Settings); the mtime busts caches. ]]
+	local carbon_logo, carbon_custom = media .. "/logo.svg", false
+	for _, ext in ipairs({ "svg", "png", "webp", "jpg", "gif" }) do
+		local st = fs.stat("/www" .. media .. "/custom/logo." .. ext)
+		if (not carbon_custom) and st and st.type == "reg" then
+			carbon_logo = media .. "/custom/logo." .. ext .. "?v=" .. tostring(st.mtime)
+			carbon_custom = true
+		end
+	end
+
+	--[[ Theme string catalogue for the active LuCI language, if bundled. ]]
+	local carbon_lang = lang:lower():gsub("_", "-")
+	local carbon_alias = {
+		["zh-hans"] = "zh-cn",
+		["zh-sg"]   = "zh-cn",
+		["zh-hant"] = "zh-tw",
+		["zh-hk"]   = "zh-tw",
+		["zh-mo"]   = "zh-tw"
+	}
+	local carbon_i18n = nil
+	local base_lang = carbon_lang:match("^([^%-]+)") or carbon_lang
+	for _, code in ipairs({ carbon_alias[carbon_lang] or carbon_lang, base_lang }) do
+		if (not carbon_i18n)
+			and (code:match("^[a-z][a-z][a-z]?$") or code:match("^[a-z][a-z][a-z]?%-[a-z0-9]+$"))
+			and #code <= 12
+			and fs.access("/www" .. media .. "/i18n/" .. code .. ".js")
+		then
+			carbon_i18n = code
+		end
+	end
+
+	local req_path = disp.context.requestpath
+	if type(req_path) ~= "table" or #req_path == 0 then
+		req_path = (type(disp.context.path) == "table") and disp.context.path or {}
+	end
+	local data_page = table.concat(req_path, "-")
+
+	local page_title = (page and page.title) and util.striptags(translate(page.title)) or ""
+	local blank_page = (page and page.setuser) or blank_page
+
+	http.prepare_content("text/html; charset=UTF-8")
+-%>
+
+<!DOCTYPE html>
+<html lang="<%=util.pcdata(lang)%>"<% if content_width ~= "" then %> data-content-width="<%=util.pcdata(content_width)%>"<% end %>>
+	<head>
+		<meta charset="utf-8">
+		<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+		<meta name="darkreader-lock">
+		<meta name="theme-color" content="#f2f2f7">
+		<title><%=util.pcdata(hostname)%><%= (page_title ~= "") and (" · " .. util.pcdata(page_title)) or "" %></title>
+		<link rel="stylesheet" href="<%=media%>/carbon.css?v=<%=util.pcdata(carbon_version)%>">
+		<% if carbon_custom then %>
+		<link rel="icon" href="<%=util.pcdata(carbon_logo)%>">
+		<% else %>
+		<link rel="icon" href="<%=util.pcdata(carbon_logo)%>" type="image/svg+xml">
+		<% end %>
+		<link rel="apple-touch-icon" href="<%=util.pcdata(carbon_logo)%>">
+		<% if page and page.css then %>
+		<link rel="stylesheet" href="<%=resource%>/<%=util.pcdata(page.css)%>">
+		<% end %>
+		<% if css then %>
+		<style type="text/css"><%=css%></style>
+		<% end %>
+		<% if carbon_i18n then %>
+		<script type="text/javascript" src="<%=media%>/i18n/<%=util.pcdata(carbon_i18n)%>.js?v=<%=util.pcdata(carbon_version)%>"></script>
+		<% end %>
+		<script type="text/javascript" src="<%=media%>/carbon.js?v=<%=util.pcdata(carbon_version)%>"></script>
+		<% if (not is_login) and (not blank_page) then %>
+		<script type="text/javascript" src="<%=media%>/topology.js?v=<%=util.pcdata(carbon_version)%>"></script>
+		<% end %>
+		<script type="text/javascript" src="<%=disp.build_url('admin', 'translations', lang)%>"></script>
+		<script type="text/javascript" src="<%=resource%>/cbi.js"></script>
+	</head>
+
+	<body class="lang_<%=util.pcdata(lang)%><%= is_login and ' cb-login' or '' %>" data-page="<%=util.pcdata(data_page)%>">
+	<% if is_login then %>
+		<div class="cb-login-wrap">
+			<div class="cb-login-brand">
+				<img class="cb-login-logo" src="<%=util.pcdata(carbon_logo)%>" alt=""<%= carbon_custom and ' data-custom' or '' %>>
+				<h1><%=util.pcdata(hostname)%></h1>
+			</div>
+			<div id="maincontent" class="cb-login-card">
+	<% elseif not blank_page then %>
+		<div class="cb-app" data-default-home="<%= default_home and '1' or '0' %>"<% if dashboard_attr ~= "" then %> data-dashboard="<%=util.pcdata(dashboard_attr)%>"<% end %><% if simple_menu_attr ~= "" then %> data-simple-menu="<%=util.pcdata(simple_menu_attr)%>"<% end %>>
+			<aside class="cb-sidebar" id="cb-sidebar">
+				<button type="button" class="cb-collapse" id="cb-collapse" aria-label="Collapse sidebar"></button>
+				<a class="cb-brand" href="<%=disp.build_url('admin', 'status', 'overview')%>">
+					<img class="cb-brand-logo" src="<%=util.pcdata(carbon_logo)%>" alt=""<%= carbon_custom and ' data-custom' or '' %>>
+					<span class="cb-brand-text">
+						<strong><%=util.pcdata(hostname)%></strong>
+						<% if model ~= "" then %><small><%=util.pcdata(model)%></small><% end %>
+					</span>
+				</a>
+				<div class="cb-mode" id="cb-mode"></div>
+				<nav class="cb-nav" id="topmenu" style="display:none"></nav>
+				<div class="cb-sidebar-foot" id="cb-sidebar-foot"></div>
+			</aside>
+			<div class="cb-scrim" id="cb-scrim"></div>
+
+			<main class="cb-main">
+				<header class="cb-toolbar">
+					<button type="button" class="cb-burger" id="cb-burger" aria-label="Menu"><span></span></button>
+					<div class="cb-title" id="cb-title"><%=util.pcdata(page_title)%></div>
+					<div class="cb-appearance" id="cb-appearance"></div>
+					<div id="indicators" class="cb-indicators"></div>
+				</header>
+
+				<div id="maincontent" class="cb-content">
+					<% if sys.process.info("uid") == 0 and sys.user.getuser("root") and not sys.user.getpasswd("root") then %>
+						<div class="alert-message warning">
+							<h4><%:No password set!%></h4>
+							<p><%:There is no password set on this router. Please configure a root password to protect the web interface.%></p>
+							<% if disp.lookup("admin/system/admin") then %>
+							<div class="right"><a class="btn" href="<%=disp.build_url("admin", "system", "admin")%>"><%:Go to password configuration...%></a></div>
+							<% end %>
+						</div>
+					<% end %>
+
+					<% if boardinfo.rootfs_type == "initramfs" then %>
+						<div class="alert-message warning">
+							<h4><%:System running in recovery (initramfs) mode.%></h4>
+							<p><%:No changes to settings will be stored and are lost after rebooting. This mode should only be used to install a firmware upgrade%></p>
+							<% if disp.lookup("admin/system/flash") then %>
+							<div class="right"><a class="btn" href="<%=disp.build_url("admin", "system", "flash")%>"><%:Go to firmware upgrade...%></a></div>
+							<% end %>
+						</div>
+					<% end %>
+
+					<noscript>
+						<div class="alert-message warning">
+							<h4><%:JavaScript required!%></h4>
+							<p><%:You must enable JavaScript in your browser or LuCI will not work properly.%></p>
+						</div>
+					</noscript>
+
+					<div id="tabmenu" style="display:none"></div>
+	<% end %>
