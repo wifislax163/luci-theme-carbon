@@ -187,6 +187,8 @@ parse_release() {
 	valid_version "$target" || return 1
 }
 check_release() {
+	failure=manual_install
+	return 1
 	rm -f "$state_dir/release.json"
 	case "$manager" in apk|opkg) ;; *) failure=manual_install; return 1 ;; esac
 	failure=network
