@@ -1,0 +1,35 @@
+<%#
+ Carbon — an Apple-style LuCI theme for everyday users
+ Licensed to the public under the Apache License 2.0.
+-%>
+
+<%
+	local ver = require "luci.version"
+	local util = require "luci.util"
+	local is_login = (duser ~= nil)
+	local disturl = (ver.disturl and ver.disturl ~= "") and ver.disturl or "#"
+%>
+
+	<% if is_login then %>
+			</div>
+			<p class="cb-login-foot">
+				<%=util.pcdata(ver.distname)%> <%=util.pcdata(ver.distversion)%>
+			</p>
+		</div>
+	<% elseif not blank_page then %>
+				</div>
+				<footer class="cb-footer">
+					<span>
+						Powered by
+						<a href="https://github.com/openwrt/luci" target="_blank" rel="noreferrer"><%=util.pcdata(ver.luciname)%> (<%=util.pcdata(ver.luciversion)%>)</a>
+						·
+						<a href="<%=util.pcdata(disturl)%>" target="_blank" rel="noreferrer"><%=util.pcdata(ver.distname)%> <%=util.pcdata(ver.distversion)%></a>
+						· Carbon
+					</span>
+				</footer>
+			</main>
+		</div>
+		<script type="text/javascript">L.require('menu-carbon')</script>
+	<% end %>
+	</body>
+  </html>
