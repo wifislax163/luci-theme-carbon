@@ -59,7 +59,10 @@ async function nftSample() {
 	devices.forEach((d, mac) => {
 		if (d.invalid || !d.down || !d.up) return;
 		// Object recreation invalidates only this device's baseline.
-		const identity = JSON.stringify([d.down.handle ?? null, d.up.handle ?? null]);
+		const identity = JSON.stringify([
+			d.down.handle != null ? d.down.handle : null,
+			d.up.handle != null ? d.up.handle : null
+		]);
 		data.push([mac, d.down.bytes, d.up.bytes, identity]);
 	});
 	if (!data.length) return null;
