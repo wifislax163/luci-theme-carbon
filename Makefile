@@ -18,6 +18,16 @@ PKG_LICENSE:=Apache-2.0
 CONFIG_LUCI_CSSTIDY:=
 CONFIG_LUCI_JSMIN:=
 
+define Package/luci-theme-carbon/postinst
+#!/bin/sh
+[ -n "$${IPKG_INSTROOT}" ] || {
+	mkdir -p /usr/share/carbon
+	[ -s /usr/share/carbon/version ] || echo "$(PKG_VERSION)" > /usr/share/carbon/version
+	rm -rf /tmp/luci-indexcache /tmp/luci-modulecache/
+}
+exit 0
+endef
+
 define Package/luci-theme-carbon/postrm
 #!/bin/sh
 if [ "$${PKG_UPGRADE}" = 1 ] || [ "$$1" = upgrade ]; then exit 0; fi
@@ -32,7 +42,7 @@ if [ "$${PKG_UPGRADE}" = 1 ] || [ "$$1" = upgrade ]; then exit 0; fi
 	fi
 	uci commit luci
 	rm -f /etc/config/carbon
-	rm -rf /www/luci-static/carbon/custom
+	rm -rf /www/luci-static/carbon/custom /usr/share/carbon
 	rmdir /www/luci-static/carbon 2>/dev/null
 }
 exit 0
