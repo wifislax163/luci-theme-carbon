@@ -6,11 +6,11 @@
 include $(TOPDIR)/rules.mk
 
 LUCI_TITLE:=Carbon Theme (Apple-style, beginner friendly)
-LUCI_DEPENDS:=+luci-base +curl +ca-bundle +flock
+LUCI_DEPENDS:=+luci-base
 LUCI_PKGARCH:=all
 
 PKG_VERSION:=1.2.4
-PKG_RELEASE:=1
+PKG_RELEASE:=2
 PKG_LICENSE:=Apache-2.0
 
 # Keep modern CSS/JS intact (csstidy/jsmin do not understand
