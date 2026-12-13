@@ -18,7 +18,10 @@
 	local hostname  = util.striptags(boardinfo.hostname or "OpenWrt")
 	local model     = util.striptags(boardinfo.model or "")
 	local page      = disp.context.dispatched or disp.context.node
-	local lang      = disp.context.lang or "en"
+	local lang      = (disp.context.lang and disp.context.lang ~= "" and disp.context.lang ~= "auto") and disp.context.lang or uci:get("luci", "main", "lang")
+	if not lang or lang == "" or lang == "auto" then
+		lang = "zh-cn"
+	end
 
 	--[[ `duser` is only defined when LuCI renders the login (sysauth) page.
 	     We keep LuCI's own login form (so auth plugins keep working) and
@@ -134,7 +137,7 @@
 		<% if (not is_login) and (not blank_page) then %>
 		<script type="text/javascript" src="<%=media%>/topology.js?v=<%=util.pcdata(carbon_version)%>"></script>
 		<% end %>
-		<script type="text/javascript" src="<%=disp.build_url('admin', 'translations', lang)%>"></script>
+		<script type="text/javascript" src="<%=disp.build_url('admin', 'translations', carbon_lang)%>"></script>
 		<script type="text/javascript" src="<%=resource%>/cbi.js"></script>
 	</head>
 
