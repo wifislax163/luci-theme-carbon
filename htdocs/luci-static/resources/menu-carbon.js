@@ -426,3 +426,7 @@ return baseclass.extend({
 			poll.stop();
 			/* our dashboard keeps updating, so a "Paused" badge would mislead */
 			if (typeof ui.hideIndicator === 'function')
+				ui.hideIndicator('poll-status');
+		}
+	}
+});
