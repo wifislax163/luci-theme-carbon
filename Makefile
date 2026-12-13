@@ -23,7 +23,9 @@ define Package/luci-theme-carbon/postinst
 [ -n "$${IPKG_INSTROOT}" ] || {
 	mkdir -p /usr/share/carbon
 	[ -s /usr/share/carbon/version ] || echo "$(PKG_VERSION)" > /usr/share/carbon/version
+	chmod +x /usr/libexec/rpcd/luci.carbon_update /usr/libexec/rpcd/luci.carbon_topology 2>/dev/null
 	rm -rf /tmp/luci-indexcache /tmp/luci-modulecache/
+	/etc/init.d/rpcd restart 2>/dev/null || true
 }
 exit 0
 endef
