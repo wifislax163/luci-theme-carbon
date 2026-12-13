@@ -173,16 +173,6 @@ const provider = {
 	))).then((r) => r.filter((x) => x && x.value > -40000 && x.value < 200000))
 };
 
-/*
- * Temperature sensors: every thermal zone plus the first input of each hwmon
- * device (CPU, SoC, Wi‑Fi chips, x86 coretemp …). Discovered once per page.
- * Sessions from before an upgrade may only be allowed to read zone 0.
- * rpcd (since 2026-07) re-checks the ACL against the symlink target, so the
- * ACL lists both the /sys/class/… links and their /sys/devices/… targets.
- * Deduplicate thermal→hwmon virtual bridges, trailing "-thermal" variants,
- * firmware drivers (scpi_sensors / scmi_sensors) that also register a CPU/SoC
- * thermal zone, and x86_pkg_temp when coretemp is available.
- */
 let sensors = null;
 const listEntries = (dir, pattern) => L.resolveDefault(fs.list(dir), []).then((entries) =>
 	(entries || []).filter((e) => e && pattern.test(e.name)).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true })));
@@ -228,7 +218,8 @@ return baseclass.extend({
 	__init__() {
 		const version = window.Carbon && window.Carbon.version ? window.Carbon.version + ':overview-home' : null;
 		if (version && session.getLocalData('carbon-menu-version') !== version) {
-			ui.menu.flushCache();
+			if (typeof ui.menu.flushCache === 'function')
+				ui.menu.flushCache();
 			// LuCI's flushCache clears session data only. Its instance may already
 			// hold the old tree when the theme menu is instantiated.
 			ui.menu.menu = null;
@@ -274,10 +265,10 @@ return baseclass.extend({
 		if (home) {
 			const brand = document.querySelector('.cb-brand');
 			if (brand) brand.href = home.url;
-			const path = (C.initialPath || window.location?.pathname || '').replace(/\/+$/, '');
+			const path = (C.initialPath || (window.location && window.location.pathname) || '').replace(/\/+$/, '');
 			const entry = L.url().replace(/\/+$/, '');
 			const admin = L.url(root.name).replace(/\/+$/, '');
-			if (app?.dataset.defaultHome === '1' && (path === entry || path === admin) && L.env.dispatchpath.join('/') !== home.path) {
+			if (app && app.dataset && app.dataset.defaultHome === '1' && (path === entry || path === admin) && L.env.dispatchpath.join('/') !== home.path) {
 				window.location.replace(home.url);
 				return;
 			}
@@ -435,7 +426,3 @@ return baseclass.extend({
 			poll.stop();
 			/* our dashboard keeps updating, so a "Paused" badge would mislead */
 			if (typeof ui.hideIndicator === 'function')
-				ui.hideIndicator('poll-status');
-		}
-	}
-});
