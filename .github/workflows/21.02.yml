@@ -1,0 +1,245 @@
+name: OpenWrt-Theme-Build-21.02
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'htdocs/**'
+      - 'luasrc/**'
+      - 'root/**'
+      - 'Makefile'
+  workflow_dispatch:
+    inputs:
+      chosen-os:
+        required: true
+        default: ubuntu-22.04
+        type: choice
+        options:
+          - ubuntu-22.04
+          - ubuntu-24.04
+
+permissions:
+  contents: write
+  actions: write
+
+env:
+  TZ: Asia/Shanghai
+  PLUGIN_NAME: luci-theme-carbon
+  TARGET_BRANCH: main
+
+jobs:
+  build:
+    runs-on: ${{ inputs.chosen-os || 'ubuntu-22.04' }}
+
+    steps:
+      - name: Install dependencies
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get -qq install -y build-essential curl file gawk gettext git libncurses5-dev libssl-dev python3 rsync unzip wget xz-utils zlib1g-dev
+          sudo timedatectl set-timezone "$TZ"
+
+      - name: Download OpenWrt 21.02.7 SDK
+        run: |
+          SDK_PATH="releases/21.02.7/targets/x86/64/openwrt-sdk-21.02.7-x86-64_gcc-8.4.0_musl.Linux-x86_64.tar.xz"
+          MIRRORS="
+            https://archive.openwrt.org/${SDK_PATH}
+            https://downloads.openwrt.org/${SDK_PATH}
+            https://mirrors.tuna.tsinghua.edu.cn/openwrt/${SDK_PATH}
+          "
+          DOWNLOADED=0
+          for url in $MIRRORS; do
+            echo "尝试下载: $url"
+            if curl -fSL --connect-timeout 15 --retry 3 --retry-delay 3 "$url" -o sdk.tar.xz; then
+              DOWNLOADED=1
+              break
+            fi
+            rm -f sdk.tar.xz
+          done
+          [ "$DOWNLOADED" -eq 1 ] || { echo "::error::所有 SDK 镜像源均下载失败"; exit 1; }
+          mkdir -p sdk
+          tar -xf sdk.tar.xz -C sdk --strip-components=1
+          rm -f sdk.tar.xz
+
+      - name: Update feeds and clone theme
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cd sdk
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+          rm -rf package/${{ env.PLUGIN_NAME }}
+          git clone -b ${{ env.TARGET_BRANCH }} "https://x-access-token:${GITHUB_TOKEN}@github.com/${{ github.repository }}.git" package/${{ env.PLUGIN_NAME }}
+          chmod +x package/${{ env.PLUGIN_NAME }}/root/usr/libexec/rpcd/luci.carbon_update \
+                   package/${{ env.PLUGIN_NAME }}/root/usr/libexec/rpcd/luci.carbon_topology 2>/dev/null || true
+
+      - name: Bump PKG_RELEASE and push
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cd sdk/package/${{ env.PLUGIN_NAME }}
+          VER=$(grep '^PKG_VERSION' Makefile | head -1 | cut -d= -f2 | tr -d ' \r')
+          REL=$(grep '^PKG_RELEASE' Makefile | head -1 | cut -d= -f2 | tr -d ' \r')
+          NEW_REL=$((REL + 1))
+
+          sed -i "s/^PKG_RELEASE:=.*/PKG_RELEASE:=${NEW_REL}/" Makefile
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote set-url origin "https://x-access-token:${GITHUB_TOKEN}@github.com/${{ github.repository }}.git"
+          git add Makefile
+          git commit -m "chore: bump PKG_RELEASE to ${NEW_REL} [skip ci]"
+          git push origin HEAD:${{ env.TARGET_BRANCH }}
+
+          sed -i "s/^PKG_VERSION:=.*/PKG_VERSION:=${VER}-${NEW_REL}/" Makefile
+          echo "VER=${VER}" >> $GITHUB_ENV
+          echo "REL=${NEW_REL}" >> $GITHUB_ENV
+
+      - name: Verify Makefile and configure
+        run: |
+          cd sdk
+          rm -rf tmp .config
+          echo "=== 检查 Makefile 解析 ==="
+          make -C package/${{ env.PLUGIN_NAME }} TOPDIR="$PWD" DUMP=1
+          echo "CONFIG_PACKAGE_${{ env.PLUGIN_NAME }}=y" > .config
+          make defconfig
+          echo "=== 检查包索引 ==="
+          grep -n "${{ env.PLUGIN_NAME }}" tmp/.packageinfo || { echo "::error::Makefile 未被包索引识别，请检查上方 DUMP 输出"; exit 1; }
+
+      - name: Compile theme package
+        run: |
+          cd sdk
+          make package/${{ env.PLUGIN_NAME }}/compile -j$(nproc) || make package/${{ env.PLUGIN_NAME }}/compile -j1 V=s
+
+      - name: Organize and upload artifacts
+        if: success() && !cancelled()
+        run: |
+          mkdir -p pkgs
+          SRC=$(find sdk/bin/packages -name "${{ env.PLUGIN_NAME }}*.ipk" | head -n1)
+          [ -n "$SRC" ] || { echo "::error::未找到生成的 .ipk 文件"; exit 1; }
+          cp "$SRC" "pkgs/${{ env.PLUGIN_NAME }}_${VER}-${REL}_all.ipk"
+          echo "=== 编译产物 ==="
+          ls -lh pkgs/
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        if: success() && !cancelled()
+        with:
+          name: pkgs-21.02
+          path: pkgs/
+          retention-days: 1
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    if: always() && needs.build.result == 'success'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TARGET_BRANCH }}
+          fetch-depth: 0
+
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          pattern: pkgs-*
+
+      - name: Collect packages
+        id: collect
+        run: |
+          mkdir -p release-pkgs
+          find artifacts -type f -name "*.ipk" -exec cp {} release-pkgs/ \;
+          echo "=== 最终产物 ==="
+          ls -lh release-pkgs/
+          [ -n "$(ls -A release-pkgs)" ] || { echo "::error::release-pkgs 目录为空"; exit 1; }
+
+          VER=$(grep '^PKG_VERSION' Makefile | head -1 | cut -d= -f2 | tr -d ' \r')
+          REL=$(grep '^PKG_RELEASE' Makefile | head -1 | cut -d= -f2 | tr -d ' \r')
+          TAG="OpenWRT21.02-${{ env.PLUGIN_NAME }}-v${VER}-r${REL}"
+          echo "TAG=${TAG}" >> $GITHUB_ENV
+          echo "=== tag: ${TAG} ==="
+
+      - name: Generate changelog
+        id: changelog
+        run: |
+          PREV_TAG=$(git tag -l "OpenWRT21.02-*" --sort=-creatordate | grep -v "^${TAG}$" | head -n1 || true)
+          {
+            echo "适用于 OpenWrt 21.02（Lua 版 LuCI 环境，全架构通用 all.ipk）。"
+            echo ""
+            echo "# ${TAG}"
+            echo ""
+            if [ -n "$PREV_TAG" ]; then
+              echo "## 变更 (${PREV_TAG} → ${TAG})"
+              echo ""
+              git log "${PREV_TAG}..HEAD" --pretty=format:"- %s" --no-merges
+              echo ""
+            else
+              echo "## 首次发布"
+              echo ""
+              git log --pretty=format:"- %s" --no-merges -15
+              echo ""
+            fi
+            echo ""
+            echo "## 产物"
+            echo ""
+            echo "| 文件 | 说明 |"
+            echo "|------|------|"
+            find release-pkgs -type f -printf "| %f | OpenWrt 21.02 通用安装包 |\n" | sort
+          } > release-body.md
+
+      - name: Create tag and release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete "${TAG}" --repo "${{ github.repository }}" --yes --cleanup-tag 2>/dev/null || true
+          git push --delete origin "${TAG}" 2>/dev/null || true
+
+          gh release create "${TAG}" \
+            --repo "${{ github.repository }}" \
+            --target "${{ env.TARGET_BRANCH }}" \
+            --title "${TAG}" \
+            --notes-file release-body.md \
+            release-pkgs/*
+
+      - name: Clean old releases (keep 30)
+        if: always()
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release list --repo "${{ github.repository }}" --limit 100 \
+            --json tagName,createdAt \
+            --jq '.[] | "\(.createdAt) \(.tagName)"' \
+            | sort -r > /tmp/releases.txt
+          TOTAL=$(wc -l < /tmp/releases.txt)
+          if [ "$TOTAL" -gt 30 ]; then
+            tail -n +31 /tmp/releases.txt | while read -r line; do
+              OLD_TAG=$(echo "$line" | cut -d' ' -f2-)
+              [ "$OLD_TAG" = "${{ env.TAG }}" ] && continue
+              gh release delete "${OLD_TAG}" --repo "${{ github.repository }}" --yes --cleanup-tag 2>/dev/null || true
+            done
+          fi
+
+      - name: Clean old workflow runs (keep 15)
+        if: always()
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          REPO="${{ github.repository }}"
+          NOW=$(date +%s)
+          curl -s -H "Authorization: Bearer ${GITHUB_TOKEN}" \
+            "https://api.github.com/repos/${REPO}/actions/runs?per_page=100&status=completed" \
+            > /tmp/runs.json
+          SELF="${{ github.run_id }}"
+          jq -r --argjson now "$NOW" --arg self "$SELF" '
+            .workflow_runs | to_entries[] |
+            select(.value.id != ($self|tonumber)) |
+            .key as $i | .value.id as $id |
+            (.value.created_at | fromdateiso8601) as $ct |
+            if (($now - $ct) / 86400 > 180) or ($i >= 15) then "\($id)" else empty end
+          ' /tmp/runs.json | while read -r RID; do
+            curl -s -X DELETE -H "Authorization: Bearer ${GITHUB_TOKEN}" \
+              "https://api.github.com/repos/${REPO}/actions/runs/${RID}" -o /dev/null
+          done
